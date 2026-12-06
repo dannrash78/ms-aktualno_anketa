@@ -75,7 +75,7 @@ function doPost(e) {
 
     const known = new Set(headers.filter(Boolean));
     const incoming = Object.keys(data).filter(k => k !== "request_id");
-    const missing = [...REQUIRED_HEADERS.filter(k => k !== "submission_id"), ...incoming]
+    const missing = [...REQUIRED_HEADERS, ...incoming]
       .filter((h, i, arr) => h && !known.has(h) && arr.indexOf(h) === i);
     if (missing.length) {
       sheet.getRange(1, headers.length + 1, 1, missing.length).setValues([missing]);
