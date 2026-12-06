@@ -154,7 +154,6 @@
   </div>
 
   <form id="surveyForm" novalidate>
-    <form id="surveyForm" novalidate>
     <div class="card" id="q1" data-question-card="q1">
       <p class="q-title">1. От колко време сте диагностицирани с множествена склероза (МС)? <span class="required">*</span></p>
       <div class="options">
@@ -1211,6 +1210,51 @@
     if(form.classList.contains("validation-started")) applyQuestionColors();
   });
 
+
+  // Reliable response channel via a hidden iframe and Apps Script postMessage.
+  let pendingRequestId = null;
+  const responseFrame = document.createElement("iframe");
+  responseFrame.name = "surveyResponseFrame";
+  responseFrame.title = "Резултат от изпращането";
+  responseFrame.hidden = true;
+  document.body.appendChild(responseFrame);
+
+  function submitPayloadAndWait(payload, requestId) {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        window.removeEventListener("message", onMessage);
+        reject(new Error("Не получихме потвърждение от сървъра. Отговорите са запазени във формуляра; не затваряйте страницата."));
+      }, 45000);
+
+      function onMessage(event) {
+        if (event.source !== responseFrame.contentWindow) return;
+        const result = event.data;
+        if (!result || result.type !== "ms-survey-result" || result.request_id !== requestId) return;
+        clearTimeout(timeout);
+        window.removeEventListener("message", onMessage);
+        if (result.ok) resolve(result);
+        else reject(new Error(result.error || "Сървърът не потвърди записването."));
+      }
+
+      window.addEventListener("message", onMessage);
+      const postForm = document.createElement("form");
+      postForm.method = "POST";
+      postForm.action = SCRIPT_URL;
+      postForm.target = responseFrame.name;
+      postForm.acceptCharset = "UTF-8";
+
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = "payload";
+      input.value = JSON.stringify(payload);
+      postForm.appendChild(input);
+      postForm.style.display = "none";
+      document.body.appendChild(postForm);
+      postForm.submit();
+      postForm.remove();
+    });
+  }
+
   form.addEventListener("submit",async(e)=>{
     e.preventDefault();
     success.style.display="none";
@@ -1283,29 +1327,36 @@
     };
 
     try{
-      await fetch(SCRIPT_URL,{
-        method:"POST",
-        mode:"no-cors",
-        headers:{"Content-Type":"text/plain;charset=utf-8"},
-        body:JSON.stringify(payload)
-      });
+      if(!pendingRequestId){
+        pendingRequestId = (window.crypto && crypto.randomUUID)
+          ? crypto.randomUUID()
+          : "ms-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+      }
+      payload.request_id = pendingRequestId;
+
+      const result = await submitPayloadAndWait(payload, pendingRequestId);
 
       form.reset();
+      pendingRequestId = null;
       form.classList.remove("validation-started");
       refreshUI();
       clearValidationClasses();
 
-      success.textContent="Благодарим Ви! Отговорите са изпратени успешно.";
+      success.textContent = result.duplicate
+        ? "Този отговор вече е записан. Благодарим Ви!"
+        : "Благодарим Ви! Отговорите са записани успешно.";
       success.style.display="block";
       window.scrollTo({top:document.body.scrollHeight,behavior:"smooth"});
     }catch(err){
       console.error(err);
-      error.textContent="Възникна проблем при изпращането. Проверете интернет връзката и опитайте отново.";
+      error.textContent = err && err.message
+        ? err.message
+        : "Не успяхме да потвърдим записването. Отговорите остават във формуляра. Моля, опитайте отново.";
       error.style.display="block";
     }finally{
       submitBtn.disabled=false;
       submitBtn.textContent="Изпрати анкетата";
-    }
+    }    }
   });
 
   // Initial state: no validation colors.
